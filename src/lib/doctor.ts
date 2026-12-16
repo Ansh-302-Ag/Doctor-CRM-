@@ -18,7 +18,7 @@ import { requirePermission, type Role } from "./rbac";
 import { patientScope, getPatient } from "./patients";
 import { createPrescription, InvalidPrescription, type PrescriptionInput } from "./prescriptions";
 import { inWindow, sendMessage, sendTemplate } from "./channel";
-import { renderTemplate } from "./templates";
+import { renderTemplate, patientName } from "./templates";
 import { createRecordLink } from "./record-links";
 
 /** The signed-in staff member, as `currentStaff()` returns him. */
@@ -200,9 +200,10 @@ async function deliver(
   let open = false;
   try {
     const [row] = await db<{
-      phone: string; clinic_name: string; doctor_name: string; consent_status: string;
+      phone: string; name: string | null; clinic_name: string; doctor_name: string;
+      consent_status: string;
     }[]>`
-      select p.phone, c.name as clinic_name, d.name as doctor_name, p.consent_status
+      select p.phone, p.name, c.name as clinic_name, d.name as doctor_name, p.consent_status
         from patients p
         join clinics c on c.id = p.clinic_id
         join doctors d on d.id = ${doctorId}
@@ -215,7 +216,8 @@ async function deliver(
     open = await inWindow(db, patientId, now);
     const { url } = await createRecordLink(db, patientId, now);
     const note = renderTemplate("prescription_ready", {
-      clinic_name: row.clinic_name, doctor_name: row.doctor_name, link: url,
+      clinic_name: row.clinic_name, doctor_name: row.doctor_name,
+      patient_name: patientName(row.name), link: url,
     });
 
     if (open) {

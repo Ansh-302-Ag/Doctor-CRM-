@@ -76,6 +76,17 @@ export async function mergePatients(
     // Locked so a second desk merging the same pair waits, then finds one gone.
     await checkPair(tx, clinicId, keepId, dropId, true);
     const moved = await counts(tx, dropId);
+    const [source] = await tx`select phone, is_account_holder, name from patients where id = ${dropId}`;
+    const [target] = await tx`select phone, name from patients where id = ${keepId}`;
+    // Release the unique name key before inheriting the duplicate's name.
+    // All changes roll back together if a different member already has it.
+    if (!target.name && source.name) {
+      const [conflict] = await tx`select 1 from patients where clinic_id = ${clinicId}
+        and phone = ${target.phone} and id <> ${dropId} and name_key = name_key(${source.name})`;
+      if (conflict) throw new DeskError("another patient on this number already has that name");
+      await tx`update patients set name = null where id = ${dropId}`;
+      await tx`update patients set name = ${source.name} where id = ${keepId}`;
+    }
 
     for (const t of ["appointments", "prescriptions", "reminders", "escalations",
                      "consent_log", "patient_notes", "tasks"]) {
@@ -121,6 +132,15 @@ export async function mergePatients(
         from patients d
        where k.id = ${keepId} and d.id = ${dropId}`;
     await tx`delete from patients where id = ${dropId}`;
+    if (source.is_account_holder) {
+      if (source.phone === target.phone) {
+        await tx`update patients set is_account_holder = true where id = ${keepId}`;
+      } else {
+        await tx`update patients set is_account_holder = true where id = (
+          select id from patients where clinic_id = ${clinicId} and phone = ${source.phone}
+          order by deleted_at nulls first, created_at, id limit 1)`;
+      }
+    }
 
     await audit(tx, actor, "merge_patients", "patients", keepId);
     await audit(tx, actor, "merge_patients", "patients", dropId);

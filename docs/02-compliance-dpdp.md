@@ -191,3 +191,7 @@ already covers:
 - MediaNama, Telemedicine Practice Guidelines summary — https://www.medianama.com/2020/03/223-summary-india-telemedicine-guidelines/
 - EY, DPDP Act and Rules 2025 — https://www.ey.com/content/dam/ey-unified-site/ey-com/en-in/pdf/2025/11/ey-india-dpdp-act-2023-and-rules-2025-pov.pdf
 - KPMG, DPDP in healthcare — https://assets.kpmg.com/content/dam/kpmgsites/in/pdf/2025/12/the-privacy-prescription-impact-of-dpdp-act-and-rules-in-healthcare-and-life-sciences-sector.pdf.coredownload.pdf
+
+## Shared-number pilot
+
+The holder controls the conversation. A booking made with permission for another patient records the holder and consent channel. The shared phone receives reminders, appointment choices and record access codes. DELETE withdraws all records on the number. Confirm delegated authority, access and retention rules with the clinic before real patient use.

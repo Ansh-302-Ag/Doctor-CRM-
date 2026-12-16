@@ -36,7 +36,7 @@ export type Intent = (typeof INTENTS)[number];
 
 /** The question the desk is waiting on an answer to, or null when nothing is
  *  in flight. The agent's booking state is the source of this. */
-export type ConversationStep = "awaiting_doctor" | "awaiting_day" | "awaiting_slot";
+export type ConversationStep = "awaiting_doctor" | "awaiting_day" | "awaiting_slot" | "awaiting_patient";
 
 export type Classification = {
   intent: Intent;
@@ -192,6 +192,9 @@ const SYSTEM =
  * from "Dr. Rao" said out of nowhere, and reads both as unclear.
  */
 const AWAITING: Record<ConversationStep, string> = {
+  awaiting_patient:
+    "The desk asked who the appointment is for. A person's name is provide_name. " +
+    "Copy only the patient name stated by the sender. Never infer one from a relationship or a doctor.",
   awaiting_doctor:
     "The desk has just asked the patient WHICH DOCTOR they want to see. A bare " +
     "name — \"Dr. Rao\", \"Rao\", \"the paediatrician\" — is a complete answer to " +

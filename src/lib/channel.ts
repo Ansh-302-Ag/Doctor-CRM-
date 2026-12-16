@@ -14,13 +14,17 @@ export type Outbound = { to: string; text: string };
  *  last message (docs/10); outside it, only an approved template. */
 export const WINDOW_MS = 24 * 60 * 60 * 1000;
 
-/** Whether the patient's last inbound message is inside the 24-hour window. */
+/** Whether the patient's number last wrote to us inside the 24-hour window.
+ *  The window is the number's: a family member's messages go to the phone
+ *  whose WhatsApp conversation is the account holder's. */
 export async function inWindow(db: Db, patientId: string, now = new Date()): Promise<boolean> {
   const [row] = await db<{ last: Date | null }[]>`
     select max(m.created_at) as last
-      from messages m
-      join conversations cv on cv.id = m.conversation_id
-     where cv.patient_id = ${patientId} and m.direction = 'inbound'`;
+      from patients me
+      join patients p       on p.clinic_id = me.clinic_id and p.phone = me.phone
+      join conversations cv on cv.patient_id = p.id
+      join messages m       on m.conversation_id = cv.id
+     where me.id = ${patientId} and m.direction = 'inbound'`;
   return row.last !== null && now.getTime() - row.last.getTime() < WINDOW_MS;
 }
 

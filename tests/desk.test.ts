@@ -45,7 +45,7 @@ test("registers a walk-in with desk consent and an audit row", async () => {
 
 test("a known phone in another format opens the existing record untouched", async () => {
   const r = await registerPatient(db, desk, "receptionist", f.clinicId,
-    { name: "Someone Else", phone: "090000 00001", consent: true });
+    { name: "asha", phone: "090000 00001", consent: true });
   assert.deepEqual(r, { id: f.patientId, existing: true });
   const [p] = await db`select name from patients where id = ${f.patientId}`;
   assert.equal(p.name, "Asha");
@@ -184,4 +184,44 @@ test("a doctor registering his own patient's number works as before", async () =
   const r = await registerPatient(db, doctor, "doctor", f.clinicId,
     { name: "Asha", phone: "9000000001", consent: false }, f.doctorId);
   assert.deepEqual(r, { id: f.patientId, existing: true });
+});
+
+test("a known number with a new name registers a family member, consent given by the holder", async () => {
+  const r = await registerPatient(db, desk, "receptionist", f.clinicId,
+    { name: "Deepak Das", phone: "9000000001", consent: true });
+  assert.equal(r.existing, false);
+  assert.notEqual(r.id, f.patientId);
+  const [p] = await db`select name, phone, is_account_holder from patients where id = ${r.id}`;
+  assert.deepEqual({ ...p }, { name: "Deepak Das", phone: "+919000000001", is_account_holder: false });
+  const [c] = await db`select channel, given_by_patient_id from consent_log where patient_id = ${r.id}`;
+  assert.deepEqual({ ...c }, { channel: "desk", given_by_patient_id: f.patientId });
+  const [asha] = await db`select name from patients where id = ${f.patientId}`;
+  assert.equal(asha.name, "Asha");
+
+  // Without consent a new family member is not made.
+  await assert.rejects(registerPatient(db, desk, "receptionist", f.clinicId,
+    { name: "Sparsh", phone: "9000000001", consent: false }), /consent required/);
+  assert.equal((await db`select 1 from patients where phone = '+919000000001'`).length, 2);
+});
+
+test("a nameless only patient on the number gets the name at the desk", async () => {
+  await db`update patients set name = null where id = ${f.patientId}`;
+  const r = await registerPatient(db, desk, "receptionist", f.clinicId,
+    { name: "Asha Rani", phone: "9000000001", consent: true });
+  assert.deepEqual(r, { id: f.patientId, existing: true });
+  const [p] = await db`select name from patients where id = ${f.patientId}`;
+  assert.equal(p.name, "Asha Rani");
+});
+
+test("a doctor may add a family member on a number whose patient is not his", async () => {
+  const doctor = { kind: "staff" as const, id: f.doctorUserId };
+  const r = await registerPatient(db, doctor, "doctor", f.clinicId,
+    { name: "Deepak Das", phone: "9000000001", consent: true }, f.doctorId);
+  assert.equal(r.existing, false);
+  // Naming someone else's nameless patient is acting on their record: refused.
+  await db`update patients set name = null where id = ${f.otherPatientId}`;
+  await assert.rejects(registerPatient(db, doctor, "doctor", f.clinicId,
+    { name: "Bilal Khan", phone: "9000000002", consent: true }, f.doctorId), /patient not found/);
+  const [o] = await db`select name from patients where id = ${f.otherPatientId}`;
+  assert.equal(o.name, null);
 });

@@ -24,9 +24,10 @@ test("no template body starts or ends with a placeholder", () => {
 
 test("rendering substitutes parameters in the declared order", () => {
   const r = renderTemplate("appointment_reminder", {
-    clinic_name: "Sunrise Clinic", doctor_name: "Dr. Rao", appointment_time: "Fri 4 Sept, 10:00 am",
+    clinic_name: "Sunrise Clinic", patient_name: "Deepak", doctor_name: "Dr. Rao",
+    appointment_time: "Fri 4 Sept, 10:00 am",
   });
-  assert.deepEqual(r.parameters, ["Sunrise Clinic", "Dr. Rao", "Fri 4 Sept, 10:00 am"]);
+  assert.deepEqual(r.parameters, ["Sunrise Clinic", "Deepak", "Dr. Rao", "Fri 4 Sept, 10:00 am"]);
   assert.match(r.preview, /Sunrise Clinic/);
   assert.doesNotMatch(r.preview, /\{\{/);
 });
@@ -70,4 +71,20 @@ test("the code template is an authentication template; the rest are utility", ()
   for (const spec of Object.values(TEMPLATES)) {
     if (spec.name !== "record_code") assert.equal(spec.category, "utility", spec.name);
   }
+});
+
+test("the reminder and the prescription note name who they are about, and read right as \"you\"", () => {
+  // One phone, a whole family (docs/superpowers/specs/2026-10-16-family-members-on-one-phone-design.md):
+  // the message names the patient; a nameless holder is "you", never a gap.
+  assert.equal(renderTemplate("appointment_reminder", {
+    clinic_name: "Sunrise Clinic", patient_name: "you", doctor_name: "Dr. Rao",
+    appointment_time: "Fri 4 Sept, 10:00 am",
+  }).preview,
+    "Reminder from Sunrise Clinic: there is an appointment for you with Dr. Rao on Fri 4 Sept, 10:00 am. " +
+    "Reply CANCEL if it can no longer go ahead.");
+  assert.equal(renderTemplate("prescription_ready", {
+    clinic_name: "Sunrise Clinic", doctor_name: "Dr. Rao", patient_name: "Deepak", link: "https://x.test/r/abc",
+  }).preview,
+    "Hello from Sunrise Clinic. Dr. Rao has added a prescription for Deepak. " +
+    "View it securely here: https://x.test/r/abc — the page will send a code to this number.");
 });

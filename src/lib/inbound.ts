@@ -43,7 +43,7 @@ export async function processWebhook(
         select (select c.id from conversations c where c.patient_id = p.id
                  order by c.last_message_at desc limit 1),
                p.id, ${reason}, ${urgent ? "emergency" : "normal"}
-          from patients p where p.clinic_id = ${clinicId} and p.phone = ${phone}`;
+          from patients p where p.clinic_id = ${clinicId} and p.phone = ${phone} and p.is_account_holder`;
     } catch (e) {
       console.error("[webhook] could not add the failure to the escalation inbox", e);
     }
@@ -74,7 +74,8 @@ export async function processWebhook(
         `${reply.urgent ? "URGENT: " : ""}Escalation from ${mask(m.phone)}. Open the escalation inbox.`);
     }
     try {
-      await senders.sendMessage({ to: m.phone, text: reply.text });
+      const sent = await senders.sendMessage({ to: m.phone, text: reply.text });
+      if (!sent.delivered) throw new Error("WhatsApp sending is not configured");
     } catch (e) {
       // The work is done (a booking may exist), so a "technical issue" message
       // would be a lie. Staff tell the patient instead.

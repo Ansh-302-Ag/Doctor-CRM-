@@ -308,3 +308,7 @@ A web app; staff sign in with email and password.
 - Take voice calls (planned only after WhatsApp is proven)
 - Collect medical history forms or any data not needed for booking,
   reminders, or the doctor's own record
+
+## Family members on one number
+
+A shared phone supports separate patient records. Confirm the full patient name when booking. WhatsApp lists visits by patient and accepts a number or an unambiguous name. Staff can open related patients on the record within their normal access scope.

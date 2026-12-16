@@ -1302,3 +1302,9 @@ links: see CI on the pushed branch. Browser e2e on a production build against
 **Owed.** Meta submission of `prescription_ready`, `record_code`, changed
 `refill_followup` (docs/10); `APP_URL` on the server; review of `ui-overhaul`;
 the parked findings and earlier items in `WORK_TO_DO.md`.
+
+## 2026-12-16 - Cloud deployment and shared phones
+
+GitHub-hosted CI builds and tests the CRM. A main-only environment deploys to Railway, with forward migrations and a database health check. See [the runbook](runbooks/railway.md). WhatsApp handling flags simulated replies. The production login refuses the public demo password.
+
+Shared phone numbers now use a holder for the conversation and a named patient for each booking. Voice, WhatsApp, desk, reminders, merges and secure record links use the same identity model. Operator corrections are preview-only by default.

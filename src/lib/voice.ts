@@ -7,12 +7,11 @@
  * HH:MM in the clinic's own timezone; anything else is refused, not guessed.
  */
 import type { Db, Pool } from "./db";
-import { audit } from "./audit";
 import { tools } from "./agent/tools";
 import {
   BookingError, requireTimezone, OPEN_DAYS, OPEN_HOUR, CLOSE_HOUR, type Slot,
 } from "./booking";
-import { recordConsent } from "./consent";
+import { FamilyError, resolvePatient } from "./family";
 
 const AGENT = { kind: "agent" } as const;
 const SEARCH_DAYS = 7;
@@ -160,7 +159,8 @@ export function normalisePhone(raw: string): string {
 /**
  * Books the slot, re-checking it first (the caller may have taken a minute to
  * decide). `consent` must be true: the agent reads the notice aloud and the
- * caller agrees before this is called (docs/02) — recorded with channel 'voice'.
+ * caller agrees before this is called (docs/02) — recorded with channel 'voice'
+ * for the patient booked (on the holder's behalf for a family member).
  * A slot that is gone answers with alternatives instead of an error.
  *
  * Every write runs in one transaction: a caller who loses the slot to someone
@@ -186,21 +186,10 @@ export async function voiceBook(
 
   try {
     const appt = await db.begin(async tx => {
-      await tx`insert into patients (clinic_id, phone) values (${clinicId}, ${phone})
-               on conflict (clinic_id, phone) do nothing`;
-      const [patient] = await tx<{ id: string; consent_status: string; deleted_at: Date | null }[]>`
-        select id, consent_status, deleted_at from patients
-         where clinic_id = ${clinicId} and phone = ${phone}`;
-      if (patient.consent_status !== "granted" || patient.deleted_at) {
-        await recordConsent(tx, AGENT, patient.id, "granted", "voice");
-      }
-      // A caller's say-so never renames a patient the clinic already knows.
-      const name = input.name?.trim();
-      if (name) {
-        const named = await tx`update patients set name = ${name}
-                                where id = ${patient.id} and name is null returning id`;
-        if (named.length) await audit(tx, AGENT, "set_patient_name", "patients", patient.id);
-      }
+      // The caller names who is coming: that person on this number, a new
+      // family member, or — the number's only patient having no name yet — them.
+      const patient = await resolvePatient(tx, AGENT, clinicId,
+        { phone, name: input.name, consent: { channel: "voice" } });
       return tools.book_appointment(tx,
         { patientId: patient.id, doctorId: doctor.id, startsAt: at, reasonText: input.reason }, now);
     });
@@ -210,6 +199,11 @@ export async function voiceBook(
       alternatives: [],
     };
   } catch (e) {
+    if (e instanceof FamilyError) {
+      throw new VoiceInputError(e.message === "name needed"
+        ? "several patients share this number: ask the caller for the patient's name"
+        : e.message);
+    }
     if (e instanceof BookingError && e.code === "slot_taken") {
       return notBooked(await voiceAvailability(db, clinicId, input, now));
     }

@@ -1,7 +1,7 @@
 import test, { before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { agentDb, db, reset, seed, futureSlot, localDay, closeAll, type Fixture } from "./helpers";
-import { voiceAvailability, voiceBook, normalisePhone } from "../src/lib/voice";
+import { voiceAvailability, voiceBook, normalisePhone, VoiceInputError } from "../src/lib/voice";
 import { bookAppointment } from "../src/lib/booking";
 
 const AGENT = { kind: "agent" } as const;
@@ -78,13 +78,23 @@ test("call-start context names today, the clinic and its doctors", async () => {
   assert.equal(c.doctors, "Dr. Rao (General)");
 });
 
-test("voice booking keeps an existing patient name", async () => {
+test("voice booking names a nameless lone patient once, then never renames them", async () => {
+  await db`update patients set name = null where id = ${f.patientId}`;
   const day = localDay(futureSlot(11));
-  const r = await voiceBook(agentDb, f.clinicId,
-    { date: day, time: "11:00", phone: "+919000000001", name: "Someone Else", consent: true });
-  assert.equal(r.booked, true);
-  const [p] = await db`select name from patients where id = ${f.patientId}`;
-  assert.equal(p.name, "Asha");
+  const first = await voiceBook(agentDb, f.clinicId,
+    { date: day, time: "11:00", phone: "+919000000001", name: "Asha Rani", consent: true });
+  assert.ok("appointmentId" in first);
+  const [a1] = await db`select patient_id from appointments where id = ${first.appointmentId}`;
+  assert.equal(a1.patient_id, f.patientId);
+
+  // A different name later is someone else on the number; the first name stays.
+  const second = await voiceBook(agentDb, f.clinicId,
+    { date: day, time: "11:30", phone: "+919000000001", name: "Someone Else", consent: true });
+  assert.ok("appointmentId" in second);
+  const [a2] = await db`select patient_id from appointments where id = ${second.appointmentId}`;
+  assert.notEqual(a2.patient_id, f.patientId);
+  const names = await db`select name from patients where phone = '+919000000001' order by created_at`;
+  assert.deepEqual(names.map(p => p.name), ["Asha Rani", "Someone Else"]);
 });
 
 test("a voice booking that loses the race leaves no patient or consent behind", async () => {
@@ -127,4 +137,45 @@ test("a voice booking that loses the race leaves no patient or consent behind", 
     select p.phone from consent_log c join patients p on p.id = c.patient_id
      where c.channel = 'voice'`;
   assert.deepEqual(consents.map(c => c.phone), phones.filter(p => p !== loser));
+});
+
+test("a caller booking for his brother on a known number books the brother, not the number's patient", async () => {
+  const day = localDay(futureSlot(11));
+  const r = await voiceBook(agentDb, f.clinicId,
+    { date: day, time: "11:00", phone: "+919000000001", name: "Deepak Das", consent: true });
+  assert.match(r.message, /^BOOKED: /);
+  assert.ok("appointmentId" in r);
+  const [a] = await db`select p.id, p.name, p.phone from appointments a join patients p on p.id = a.patient_id
+                        where a.id = ${r.appointmentId}`;
+  assert.notEqual(a.id, f.patientId);
+  assert.deepEqual({ name: a.name, phone: a.phone }, { name: "Deepak Das", phone: "+919000000001" });
+  const [asha] = await db`select name from patients where id = ${f.patientId}`;
+  assert.equal(asha.name, "Asha");
+  const [c] = await db`select channel, given_by_patient_id from consent_log where patient_id = ${a.id}`;
+  assert.deepEqual({ ...c }, { channel: "voice", given_by_patient_id: f.patientId });
+});
+
+test("the same name on a known number books that patient", async () => {
+  const day = localDay(futureSlot(11));
+  const r = await voiceBook(agentDb, f.clinicId,
+    { date: day, time: "11:00", phone: "+919000000001", name: "  asha ", consent: true });
+  assert.ok("appointmentId" in r);
+  const [a] = await db`select patient_id from appointments where id = ${r.appointmentId}`;
+  assert.equal(a.patient_id, f.patientId);
+  assert.equal((await db`select 1 from patients where phone = '+919000000001'`).length, 1);
+});
+
+test("no name on a number with several patients asks for the name and does nothing", async () => {
+  await db`insert into patients (clinic_id, name, phone) values (${f.clinicId}, 'Deepak', '+919000000001')`;
+  const day = localDay(futureSlot(11));
+  await assert.rejects(
+    voiceBook(agentDb, f.clinicId, { date: day, time: "11:00", phone: "+919000000001", consent: true }),
+    (e: Error) => e instanceof VoiceInputError && /name/i.test(e.message));
+  assert.equal((await db`select 1 from appointments`).length, 0);
+  // With one patient on the number, no name still books them.
+  const r = await voiceBook(agentDb, f.clinicId,
+    { date: day, time: "11:00", phone: "+919000000002", consent: true });
+  assert.ok("appointmentId" in r);
+  const [a] = await db`select patient_id from appointments where id = ${r.appointmentId}`;
+  assert.equal(a.patient_id, f.otherPatientId);
 });

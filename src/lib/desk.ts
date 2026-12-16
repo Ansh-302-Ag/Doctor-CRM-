@@ -7,7 +7,8 @@
 import type { Db } from "./db";
 import { audit, type Actor } from "./audit";
 import { BookingError } from "./booking";
-import { ConsentRequired, recordConsent } from "./consent";
+import { ConsentRequired } from "./consent";
+import { FamilyError, pickExisting, resolvePatient } from "./family";
 import { Forbidden, requirePermission, type Role } from "./rbac";
 import { cancelReminders } from "./reminders";
 import { normalisePhone, VoiceInputError } from "./voice";
@@ -44,41 +45,36 @@ export async function registerPatient(
     throw e;
   }
 
-  // A known number is the same person: open their record, change nothing —
-  // unless they had withdrawn or never agreed, and have now agreed at the desk.
-  const [found] = await db<{ id: string; consent_status: string; deleted: boolean }[]>`
-    select id, consent_status, deleted_at is not null as deleted
-      from patients where clinic_id = ${clinicId} and phone = ${phone}`;
-  if (found) {
-    // A doctor only learns of, or acts on, a record he has an appointment on.
-    if (doctorId) {
-      const [mine] = await db`
-        select 1 from appointments where patient_id = ${found.id} and doctor_id = ${doctorId} limit 1`;
-      if (!mine) throw new DeskError("patient not found");
-    }
-    if (found.deleted || found.consent_status !== "granted") {
-      // A withdrawn record is not reopened without fresh consent.
-      if (found.deleted && !input.consent) throw new DeskError("consent required");
-      // Revives a soft-deleted record, as WhatsApp re-consent does.
-      if (input.consent) await recordConsent(db, actor, found.id, "granted", "desk");
-    }
-    await audit(db, actor, "read_patient", "patients", found.id);
-    return { id: found.id, existing: true };
-  }
-
   const name = input.name.trim();
-  if (!name) throw new DeskError("name required");
-  if (!input.consent) throw new DeskError("consent required");
+  const [{ k }] = await db<{ k: string | null }[]>`select name_key(${name}::text) as k`;
+  if (!k) throw new DeskError("name required");
 
-  // Two desks registering the same new number at once: one hits the
-  // (clinic_id, phone) unique constraint (23505); the caller retries, which
-  // opens the record the other desk just made.
-  const [row] = await db<{ id: string }[]>`
-    insert into patients (clinic_id, name, phone)
-    values (${clinicId}, ${name}, ${phone}) returning id`;
-  await audit(db, actor, "register_patient", "patients", row.id);
-  await recordConsent(db, actor, row.id, "granted", "desk");
-  return { id: row.id, existing: false };
+  // Identity is (phone, name): who resolvePatient will pick (family.ts),
+  // checked here so a refusal below writes nothing. No pick: someone new.
+  const family = await db<{ id: string; name: string | null; match: boolean | null }[]>`
+    select id, name, name_key = name_key(${name}::text) as match
+      from patients where clinic_id = ${clinicId} and phone = ${phone}`;
+  const known = pickExisting(family, name)?.patient;
+  // A doctor only learns of, or acts on, a record he has an appointment on.
+  // ponytail: checked before resolvePatient, so a same-name record another desk
+  // creates in between opens unchecked — it is brand new, nothing to leak.
+  if (known && doctorId) {
+    const [mine] = await db`
+      select 1 from appointments where patient_id = ${known.id} and doctor_id = ${doctorId} limit 1`;
+    if (!mine) throw new DeskError("patient not found");
+  }
+  if (!known && !input.consent) throw new DeskError("consent required");
+
+  // A known patient opens unchanged — unless they had withdrawn or never
+  // agreed and now agree at the desk (revived, as WhatsApp re-consent does).
+  try {
+    const r = await resolvePatient(db, actor, clinicId,
+      { phone, name, consent: input.consent ? { channel: "desk" } : undefined });
+    return { id: r.id, existing: !r.created };
+  } catch (e) {
+    if (e instanceof FamilyError) throw new DeskError(e.message);
+    throw e;
+  }
 }
 
 /** The appointment, if it is still `booked`, in this clinic and (for a doctor) his. */

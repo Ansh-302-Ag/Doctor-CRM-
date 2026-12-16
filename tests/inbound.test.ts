@@ -74,6 +74,14 @@ test("a reply that fails to send leaves a row in the inbox, not just a page", as
   assert.match(r.pages()[0].note, /Open the escalation inbox\.$/);
 });
 
+test("a simulated reply is flagged as undelivered in the webhook inbox", async () => {
+  const r = recorder();
+  r.senders.sendMessage = async () => ({ delivered: false });
+  await run(envelope([text("I need an appointment with Dr. Rao")]), r);
+  assert.deepEqual((await escalationRows()).map(row => row.reason), ["reply could not be delivered"]);
+  assert.equal(r.pages().length, 1);
+});
+
 test("a message that could not be processed leaves a row in the inbox", async () => {
   // Fails inside the transaction, so everything the handler wrote is gone.
   // Run as the restricted role the webhook really uses: the row must not need

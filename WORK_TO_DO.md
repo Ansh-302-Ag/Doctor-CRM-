@@ -26,12 +26,10 @@ decision.** Enforced by the safety screen, the tool set and the
 
 | Thing | Where |
 |---|---|
-| Dev deployment | https://clinic.concilio.solutions on the shared Concilio server — `docs/runbooks/dev-server.md` |
-| Database | Neon Singapore: `neondb` (dev/live data), `neondb_test` (tests only) |
-| Deploys | A push to `main` → GitHub CI (typecheck + suite) → self-hosted runner runs `scripts/deploy.sh` (npm ci, **migrations**, build, restart, rollback on failure). Feature branches do not deploy; Ansh merges to `main` |
-| WhatsApp | Meta Cloud API, test number pointed at the dev server. Needs `APP_URL` in the server's `.env.local` (prescription links) |
-| Voice | Sarvam workspace (Krishna's), bearer secret selected in the Sarvam console |
-| Server ops | A Claude session on the server (no sudo) + Ansh runs every sudo command |
+| Hosting | Railway web in Singapore. See [the current runbook](docs/runbooks/railway.md). |
+| Database | Existing Neon Singapore database. GitHub tests run on temporary Postgres. |
+| Deployment | GitHub-hosted CI and a main-only deployment environment. |
+| Integrations | Configure the new Meta callback, token, templates and Sarvam endpoints before testing. |
 
 ## Ansh's rules (non-negotiable)
 
@@ -252,27 +250,15 @@ Earlier items still owed:
 - Notes and tasks keep an FK to author/assignee, so such staff cannot be
   deleted; deactivate when staff management is built.
 
-## DEPLOY CHECKLIST (before/at merge to `main`)
+## Deployment checklist
 
-1. Set `APP_URL=https://clinic.concilio.solutions` in
-   `/srv/doctor-crm/app/.env.local` on the server (`sudo -u doctorcrm nano …`),
-   restart the service. In production a missing `APP_URL` throws when a link is created.
-2. Submit `prescription_ready`, `record_code` and the changed `refill_followup`
-   to Meta; retire `record_updated`. Until approved, out-of-window sends fail
-   (staff are told).
-3. Review `ui-overhaul` (open item) before merge.
-4. Ansh merges `front-desk` → `main` → CI (tsc + tests) → deploy-dev: `npm ci`,
-   migrations (`neondb` already has 011, gets 012), build, restart, health check.
-5. After deploy: run the flow once on the server with a test number (book by
-   WhatsApp, prescribe, receive link, enter code, download PDF); check the voice
-   agent still books (Sarvam TEST CRM number). The server needs network at
-   build time for `next/font`.
+See [Railway and Neon](docs/runbooks/railway.md). The previous server and timers are gone. Shared-phone records use migrations 013 and 014. Confirm any historical appointment corrections separately.
 
 ## Meta templates to submit
 
 Exact text and sample params: `docs/10-whatsapp-templates.md`.
 - `appointment_reminder` and `staff_alert` (already documented, not yet submitted).
-- `prescription_ready` (Utility, en): clinic_name, doctor_name, link. Risk: Meta
+- `prescription_ready` (Utility, en): clinic_name, doctor_name, patient_name, link. Risk: Meta
   may want the URL as a button.
 - `record_code` (Authentication, en): Meta's fixed "{{1}} is your verification
   code." + COPY CODE button; param `code`.

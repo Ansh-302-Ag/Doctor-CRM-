@@ -1,5 +1,7 @@
 # Dev server runbook
 
+> Historical only. The Ubuntu server was formatted. See [Railway and Neon](railway.md).
+
 The always-on development deployment of Doctor-CRM. Not production: no real
 clinic, the Meta **test** number, the Neon **dev** database. Set up
 2026-10-14; see `docs/09-implementation-log.md` for how it was built and why.

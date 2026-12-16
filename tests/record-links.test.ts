@@ -221,7 +221,7 @@ test("inside the window the code goes as free-form text; outside, as the authent
   assert.deepEqual(await sendRecordCode(db, token, now, inside), { ok: true, sent: true });
   assert.equal(inside.templates.length, 0);
   const c2 = inside.free[0].text.match(/\b(\d{6})\b/)![1];
-  assert.equal(inside.free[0].text, codeMessage("Test Clinic", c2));
+  assert.equal(inside.free[0].text, codeMessage("Test Clinic", c2, "Asha"));
   assert.ok((await verifyCode(db, token, c2, now)).ok, "the code sent is the code that works");
 
   const failing = await sendRecordCode(db, token, now, { send: async () => { throw new Error("502"); } });
@@ -290,4 +290,11 @@ test("with no code outstanding, guesses are refused but never count toward the l
     select wrong_codes, locked_at from record_links`;
   assert.deepEqual({ ...row }, { wrong_codes: 0, locked_at: null });
   assert.ok((await verifyCode(db, token, await code(token))).ok, "the link still works");
+});
+
+test("the free-form code names whose record it opens; a nameless patient's reads as before", () => {
+  assert.equal(codeMessage("Test Clinic", "123456", "Deepak"),
+    "Your code for Deepak's record at Test Clinic is 123456. It expires in 10 minutes.");
+  assert.equal(codeMessage("Test Clinic", "123456", null),
+    "Your code for Test Clinic is 123456. It expires in 10 minutes.");
 });

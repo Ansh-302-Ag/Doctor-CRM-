@@ -66,6 +66,21 @@ export type PatientSummary = {
   next_appointment: Date | null; active_prescriptions: number;
 };
 
+export async function relatedPatients(
+  db: Db, actor: Actor, role: Role, clinicId: string, id: string, doctorId: string | null,
+) {
+  requirePermission(role, "patients:read");
+  if (role === "doctor" && !doctorId) return [];
+  const rows = await db<{ id: string; name: string | null }[]>`
+    select p.id, p.name from patients p
+      where p.clinic_id = ${clinicId} and p.id <> ${id} and p.deleted_at is null
+        and p.phone = (select p.phone from patients p where p.id = ${id}
+          and p.clinic_id = ${clinicId} and p.deleted_at is null ${ownedBy(db, doctorId)})
+        ${ownedBy(db, doctorId)} order by p.name, p.id`;
+  for (const row of rows) await audit(db, actor, "read_patient", "patients", row.id);
+  return rows;
+}
+
 export async function searchPatients(
   db: Db, actor: Actor, role: Role, clinicId: string, query: string,
   doctorId?: string | null, list?: string | null,

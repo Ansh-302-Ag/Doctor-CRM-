@@ -16,7 +16,7 @@ import { z } from "zod";
  */
 export function verifySignature(rawBody: string, header: string | null): boolean {
   const secret = process.env.WHATSAPP_APP_SECRET;
-  if (!secret) return process.env.ALLOW_UNSIGNED_WEBHOOKS === "1";
+  if (!secret) return process.env.NODE_ENV !== "production" && process.env.ALLOW_UNSIGNED_WEBHOOKS === "1";
   if (!header?.startsWith("sha256=")) return false;
   const expected = createHmac("sha256", secret).update(rawBody, "utf8").digest();
   const given = Buffer.from(header.slice("sha256=".length), "hex");

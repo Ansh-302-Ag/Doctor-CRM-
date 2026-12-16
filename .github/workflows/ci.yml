@@ -1,75 +1,80 @@
-# CI on every push and pull request; CD to the always-on dev server on a green
-# push to main.
-#
-# CD runs on a self-hosted runner installed on the dev server itself (label
-# `doctor-crm-dev`), so the server never has to accept inbound SSH. The runner
-# calls scripts/deploy.sh, which updates the app directory, migrates, builds,
-# restarts, health-checks, and rolls back the code if the new build is unhealthy.
-#
-# Repository settings the server needs (Settings → Secrets and variables →
-# Actions → Variables), set once when the runner is installed:
-#   APP_DIR      absolute path of the app's own clone on the server (holds .env.local)
-#   RESTART_CMD  the command that restarts the app, e.g. `sudo systemctl restart doctor-crm`
-#   APP_PORT     optional; the port `next start` listens on (default 3000)
-
 name: CI/CD
 
 on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
-  # Superseded runs on feature branches are cancelled; on main they are not,
-  # because cancelling mid-deploy would leave the server half-updated.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   test:
-    name: Typecheck and test
+    name: Typecheck, test and build
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      # The test runner starts a throwaway Postgres and migrates it; migration
-      # 002 needs a password for the clinic_agent role. CI-only, never a real one.
       AGENT_DB_PASSWORD: ci-only-agent-password
+      NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@v7
-
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: npm
-
       - run: npm ci
-
-      # The npm scripts pass --env-file=.env.local, and Node refuses a missing
-      # env file. CI has no secrets to put in it — every test sets what it needs.
-      - name: Empty env file
-        run: touch .env.local
-
-      - run: npx tsc --noEmit
-
+      - run: touch .env.local
+      - run: npm run typecheck
       - run: npm test
+      # Next loads the database modules during route discovery. Never pass
+      # deployed credentials to CI, including on same-repo pull requests.
+      - run: npm run build
+        env:
+          DATABASE_URL: postgresql://postgres@127.0.0.1:5432/unused
+          AGENT_DATABASE_URL: postgresql://clinic_agent@127.0.0.1:5432/unused
+          SESSION_SECRET: ci-only-placeholder-for-next-prerendering
 
-  deploy-dev:
-    name: Deploy to dev server
+  deploy:
+    name: Deploy and verify Railway
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, doctor-crm-dev]
-    environment: dev
-    timeout-minutes: 30
-    # One deploy at a time; a newer push waits rather than racing the build.
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    environment: railway-production
     concurrency:
-      group: deploy-dev
+      group: railway-production
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
-
-      - name: Deploy
-        shell: bash
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: npm install --global @railway/cli@5.57.2
+      - name: Upload the tested commit
         env:
-          APP_DIR: ${{ vars.APP_DIR }}
-          RESTART_CMD: ${{ vars.RESTART_CMD }}
-          APP_PORT: ${{ vars.APP_PORT }}
-        run: bash scripts/deploy.sh "${{ github.sha }}"
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          test -n "$RAILWAY_TOKEN"
+          printf '%s' "$GITHUB_SHA" > public/release.txt
+          railway up --service web --environment production --detach --message "$GITHUB_SHA"
+      - name: Wait for this release and both database connections
+        env:
+          SITE: ${{ vars.CRM_URL }}
+        run: |
+          for attempt in {1..80}; do
+            if [[ "$(curl --max-time 5 -fsS "$SITE/release.txt?v=$GITHUB_SHA" || true)" == "$GITHUB_SHA" ]] &&
+               [[ "$(curl --max-time 10 -fsS "$SITE/api/health" || true)" == "ok" ]]; then
+              echo "Healthy release $GITHUB_SHA"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Railway did not serve the tested release. Check build and deployment logs."
+          exit 1

@@ -1,0 +1,31 @@
+name: Clinic timers
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+    - cron: '30 21 * * *'
+permissions: {}
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    environment: railway-production
+    timeout-minutes: 10
+    concurrency: clinic-timer-${{ github.event.schedule }}
+    steps:
+      - name: Call the enabled clinic timer
+        env:
+          SITE: ${{ vars.CRM_URL }}
+          SECRET: ${{ secrets.CRON_SECRET }}
+          REMINDERS: ${{ vars.REMINDERS_ENABLED }}
+          PURGE: ${{ vars.PURGE_ENABLED }}
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          if [[ "$SCHEDULE" == '30 21 * * *' ]]; then
+            [[ "$PURGE" == true ]] || exit 0
+            job=purge
+          else
+            [[ "$REMINDERS" == true ]] || exit 0
+            job=reminders
+          fi
+          test -n "$SECRET"
+          curl --proto '=https' --max-time 480 --fail --silent --show-error \
+            -H "Authorization: Bearer $SECRET" "$SITE/api/cron/$job" --output /dev/null

@@ -77,6 +77,8 @@ export async function seed(opts: { consent?: "granted" | "pending" } = {}) {
   const [otherClinicPatient] = await db<{ id: string }[]>`
     insert into patients (clinic_id, name, phone, consent_status, consent_recorded_at)
     values (${otherClinic.id}, 'Chetan', '+919000000003', 'granted', now()) returning id`;
+  // Each is alone on their number, so each is its account holder (db/013).
+  await db`update patients set is_account_holder = true`;
   const [otherConversation] = await db<{ id: string }[]>`
     insert into conversations (patient_id) values (${otherClinicPatient.id}) returning id`;
 
