@@ -59,11 +59,16 @@ jobs:
       - run: npm install --global @railway/cli@5.57.2
       - name: Upload the tested commit
         env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          # The existing environment secret contains a Railway workspace token.
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          PROJECT_ID: ${{ vars.RAILWAY_PROJECT_ID }}
+          SERVICE_ID: ${{ vars.RAILWAY_SERVICE_ID }}
         run: |
-          test -n "$RAILWAY_TOKEN"
+          test -n "$RAILWAY_API_TOKEN"
+          test -n "$PROJECT_ID"
+          test -n "$SERVICE_ID"
           printf '%s' "$GITHUB_SHA" > public/release.txt
-          railway up --service web --environment production --detach --message "$GITHUB_SHA"
+          railway up --project "$PROJECT_ID" --service "$SERVICE_ID" --environment production --detach --message "$GITHUB_SHA"
       - name: Wait for this release and both database connections
         env:
           SITE: ${{ vars.CRM_URL }}
