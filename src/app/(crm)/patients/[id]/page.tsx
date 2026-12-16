@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { currentStaff } from "@/lib/session";
 import { sql } from "@/lib/db";
 import { can, Forbidden } from "@/lib/rbac";
-import { getPatient, patientScope } from "@/lib/patients";
+import { getPatient, patientScope, relatedPatients } from "@/lib/patients";
 import { getTimeline, type TimelineItem } from "@/lib/timeline";
 import { listPrescriptions, discontinuePrescription, InvalidPrescription } from "@/lib/prescriptions";
 import { prescribeManyAndNotify, NotYourPatient } from "@/lib/doctor";
@@ -88,7 +88,7 @@ export default async function PatientRecordPage({
   // existence check to stay safe, and the check can move after them. Neon is a
   // continent away; three sequential hops here were most of the page's latency.
   const canPrescribe = can(staff.role, "prescriptions:write");
-  const [patient, timeline, prescriptions, doctors, tasks, drugNames] = await Promise.all([
+  const [patient, timeline, prescriptions, doctors, tasks, drugNames, family] = await Promise.all([
     getPatient(sql, actor, staff.role, staff.clinicId, id, scope),
     getTimeline(sql, actor, staff.role, staff.clinicId, id, { before, limit: PAGE, doctorId: scope }),
     listPrescriptions(sql, actor, staff.role, staff.clinicId, id),
@@ -104,6 +104,7 @@ export default async function PatientRecordPage({
         join patients pt on pt.id = p.patient_id
        where pt.clinic_id = ${staff.clinicId}
        group by p.drug_name order by count(*) desc, p.drug_name limit 200` : [],
+    relatedPatients(sql, actor, staff.role, staff.clinicId, id, scope),
   ]);
   if (!patient) notFound();
 
@@ -337,6 +338,13 @@ export default async function PatientRecordPage({
         )}
       </div>
 
+      {family.length > 0 && (
+        <nav aria-label="Family on this number" className="mt-5 flex flex-wrap items-center gap-3 text-sm">
+          <span className="font-medium text-ink-2">Family on this number</span>
+          {family.map(p => <Link key={p.id} href={`/patients/${p.id}`}
+            className="text-brand underline underline-offset-4">{p.name ?? "Unnamed patient"}</Link>)}
+        </nav>
+      )}
       <Tabs defaultValue={tab} className="mt-6">
         <TabsList label="Patient record sections" className="w-fit">
           <TabsTrigger value="timeline"><CalendarDays aria-hidden className="hidden size-4 sm:block" /> Timeline</TabsTrigger>

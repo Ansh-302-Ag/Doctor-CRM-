@@ -37,5 +37,6 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres@127.0.0.1:5432/unused
           AGENT_DATABASE_URL: postgresql://clinic_agent@127.0.0.1:5432/unused
+          SESSION_SECRET: ci-only-placeholder-for-next-prerendering
 
 # Railway watches main with Wait for CI enabled. See docs/runbooks/railway.md.

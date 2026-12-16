@@ -48,7 +48,8 @@ test("happy path: book an appointment end to end", async () => {
   assert.match(offered[0], /^1\. /);
 
   const firstTime = offered[0].match(/(\d{1,2}:\d{2})/)![1];
-  const c = await say(`${firstTime} works`);
+  assert.match((await say(`${firstTime} works`))!.text, /Is this for Asha/);
+  const c = await say("yes");
   assert.match(c!.text, /you are booked/i);
   assert.equal(c!.escalated, false);
 
@@ -126,6 +127,7 @@ test("'thanks' after a booking neither escalates nor shows emergency text", asyn
   await say("appointment with Dr Rao");
   const offer = await say("tomorrow");
   await say(offer!.text.match(/(\d{1,2}:\d{2})/)![1]);
+  await say("yes");
 
   const r = await say("ok thank you");
   assert.equal(r!.escalated, false);
@@ -172,6 +174,7 @@ test("a duplicate delivery cannot create a duplicate appointment", async () => {
 
   await say(`${time}`, { id: "wamid.confirm" });
   const again = await say(`${time}`, { id: "wamid.confirm" });
+  await say("yes");
 
   assert.equal(again, null);
   assert.equal((await db`select id from appointments where status = 'booked'`).length, 1);
@@ -182,6 +185,7 @@ test("cancelling works and frees the slot", async () => {
   const offer = await say("tomorrow");
   const time = offer!.text.match(/(\d{1,2}:\d{2})/)![1];
   await say(time);
+  await say("yes");
 
   const r = await say("cancel");
   assert.match(r!.text, /cancelled/i);
@@ -262,6 +266,7 @@ test("'when is my appointment' reads back, it does not start a booking", async (
   await say("appointment with Dr Rao");
   const offer = await say("tomorrow");
   await say(offer!.text.match(/(\d{1,2}:\d{2})/)![1]);
+  await say("yes");
 
   const r = await say("when is my next appointment");
   assert.match(r!.text, /upcoming appointments/i);
@@ -272,6 +277,7 @@ test("withdrawing consent cancels appointments and soft-deletes the patient", as
   await say("appointment with Dr Rao");
   const offer = await say("tomorrow");
   await say(offer!.text.match(/(\d{1,2}:\d{2})/)![1]);
+  await say("yes");
 
   const r = await say("delete my data");
   assert.match(r!.text, /withdrawn/i);
@@ -309,7 +315,8 @@ test("escalating mid-booking keeps everything the patient already gave", async (
   assert.equal(c.state.offered!.length, offered.length);
 
   // And the booking still completes from where it was left.
-  const done = await say(offered[0].match(/(\d{1,2}:\d{2})/)![1]);
+  await say(offered[0].match(/(\d{1,2}:\d{2})/)![1]);
+  const done = await say("yes");
   assert.match(done!.text, /you are booked/i);
 });
 
@@ -428,6 +435,7 @@ test("naming the doctor resumes the booking with the right one", async () => {
   const offer = await say("tomorrow");
   const time = offer!.text.match(/(\d{1,2}:\d{2})/)![1];
   await say(time);
+  await say("yes");
 
   const rows = await db<{ doctor_id: string }[]>`
     select doctor_id from appointments where status = 'booked'`;
@@ -448,7 +456,8 @@ test("a bare time or number picks an offered slot without asking the model", asy
   const last = offer!.text.match(/^\d+\. .+$/gm)!.at(-1)!;
   const [, hh, mm] = last.match(/(\d{1,2}):(\d{2})/)!;
 
-  const r = await pick(`${hh}.${mm}`);                     // "2.40", as patients type it
+  await pick(`${hh}.${mm}`);                     // "2.40", as patients type it
+  const r = await pick("yes");
   assert.match(r!.text, /you are booked/i);
   assert.equal((await db`select id from appointments where status = 'booked'`).length, 1);
   assert.equal((await escalations()).length, 0);
@@ -544,7 +553,8 @@ test("the booking confirmation promises a reminder, because one is now scheduled
   const day = localDay(futureSlot(10, 5));
   await say("appointment with Dr Rao");
   const offer = await say(day);
-  const done = await say(offer!.text.match(/(\d{1,2}:\d{2})/)![1]);
+  await say(offer!.text.match(/(\d{1,2}:\d{2})/)![1]);
+  const done = await say("yes");
 
   assert.match(done!.text, /reminder/i);
   assert.equal((await db`select id from reminders where status = 'scheduled'`).length, 1,
@@ -796,7 +806,8 @@ test("the confirmation names the doctor and only promises a reminder that exists
   const book = async (day: string) => {
     await say("appointment with Dr Rao", { now });
     const offer = await say(day, { now });
-    return say(offer!.text.match(/(\d{1,2}:\d{2})/)![1], { now });
+    await say(offer!.text.match(/(\d{1,2}:\d{2})/)![1], { now });
+    return say("yes", { now });
   };
 
   const soon = await book("2026-10-13");

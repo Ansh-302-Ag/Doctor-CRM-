@@ -3,13 +3,14 @@ import { audit, type Actor } from "./audit";
 
 /** Bump whenever CONSENT_NOTICE changes — consent is recorded against the exact
  *  version of the notice the patient saw (docs/02). */
-export const NOTICE_VERSION = "2026-09-01";
+export const NOTICE_VERSION = "2026-12-16";
 
 export const CONSENT_NOTICE =
   "Before we book, we need your OK to store your name, phone number, what you tell " +
   "us when booking, and your appointment and prescription history. It is used only " +
   "to book your visits, send reminders, and keep the doctor's record. You can " +
-  "withdraw anytime by replying DELETE. Reply YES to agree.";
+  "withdraw anytime by replying DELETE. This applies to every patient on this number. " +
+  "Only book for others with their permission. Reply YES to agree.";
 
 /**
  * The first words a patient ever reads from the clinic. A bare consent notice

@@ -22,12 +22,12 @@ import {
   type Classifier, type Classification, type ConversationStep,
 } from "./intent";
 import {
-  CONSENT_NOTICE, introduction, isAffirmative, recordConsent, withdrawAndDelete, ConsentRequired,
+  CONSENT_NOTICE, introduction, isAffirmative, recordConsent, withdrawFamily, ConsentRequired,
 } from "../consent";
 import { BookingError, OPEN_HOUR, CLOSE_HOUR, OPEN_DAYS, requireTimezone } from "../booking";
-import { setPatientName } from "../patients";
 import { LinksUnavailable } from "../record-links";
-import { ensureHolder } from "../family";
+import { ensureHolder, familyOf, nameKey, resolvePatient } from "../family";
+import { choose, familyRecords, familyVisits, type Choice } from "./family";
 
 /** `urgent` is set when the escalation was an emergency, so the page that
  *  follows can say so; the patient-facing text is the same either way. */
@@ -46,6 +46,10 @@ type BookingState = {
   /** Set when this flow is moving an existing appointment. Carried rather than
    *  re-derived, so a second booking made meanwhile cannot move the wrong one. */
   reschedulingId?: string;
+  patientId?: string;
+  selectedSlot?: number;
+  proposedPatient?: string;
+  choice?: Choice;
 };
 /** What the patient asked for before we stopped to collect consent or a name,
  *  so the request can be honoured rather than dropped once they answer. */
@@ -207,6 +211,7 @@ function unreadable(kind: string, clinicPhone: string) {
 }
 
 type Ctx = {
+  phone: string;
   clinic: { id: string; name: string; timezone: string; phone: string };
   patient: { id: string; consent_status: string; name: string | null };
   conversation: { id: string; state: ConversationState };
@@ -220,7 +225,8 @@ async function escalateIn(
   // does not mean the doctor, day and times the patient already gave are
   // thrown away — they used to be, and the patient started over every time.
   await tools.escalate_to_human({
-    db, conversationId: ctx.conversation.id, patientId: ctx.patient.id, reason, priority,
+    db, conversationId: ctx.conversation.id,
+    patientId: ctx.conversation.state.patientId ?? ctx.patient.id, reason, priority,
   });
   return { text, escalated: true, urgent: priority === "emergency", intent };
 }
@@ -279,7 +285,13 @@ async function route(
     ? pickOffered(msg.body, offeredIso, ctx.clinic.timezone) : null;
 
   let c: Classification;
-  if (justAsked && isAffirmative(msg.body)) {
+  if (/^delete(?: my data)?$/i.test(msg.body.trim())) {
+    c = { intent: "delete_my_data", doctor: null, day: null, slotIndex: null, time: null, name: null };
+  } else if (state.choice && ctx.patient.consent_status === "granted" &&
+      !/\b(cancel|move|reschedule|delete|withdraw|forget|prescription|upcoming)\b/i.test(msg.body)) {
+    c = { intent: state.choice.action, doctor: null, day: state.choice.day ?? null,
+          slotIndex: null, time: null, name: null };
+  } else if ((justAsked || state.step === "awaiting_patient") && isAffirmative(msg.body)) {
     // "OK", "haan" and a thumbs-up are consent, and the model sometimes reads
     // them as unclear — so it is not asked.
     c = { intent: "consent_yes", doctor: null, day: null, slotIndex: null, time: null, name: null };
@@ -296,7 +308,7 @@ async function route(
       weekday: weekdayIn(now, ctx.clinic.timezone),
       // Which question this message is answering. A bare "Dr. Rao" is only
       // readable as an answer if the model is told what was asked.
-      step: isBooking(state) ? state.step : null,
+      step: isBooking(state) ? state.step : state.pending && !ctx.patient.name ? "awaiting_patient" : null,
     });
   } catch (e) {
     // docs/08: the model being down never drops a message silently.
@@ -314,9 +326,10 @@ async function route(
 
   // 3. Consent gate. Nothing proceeds past here without a recorded 'granted'.
   if (c.intent === "delete_my_data") {
-    await withdrawAndDelete(db, { kind: "agent" }, ctx.patient.id);
+    await withdrawFamily(db, { kind: "agent" }, ctx.clinic.id, msg.phone);
+    await clearState(db, ctx.conversation.id);
     return {
-      text: "Your consent has been withdrawn and your details are scheduled for deletion. " +
+      text: "Your consent has been withdrawn and all records on this number are scheduled for deletion. " +
             "Any upcoming appointments have been cancelled.",
       escalated: false, intent: c.intent,
     };
@@ -365,11 +378,14 @@ async function route(
   // A booking with no name attached is not much use to the front desk, so ask
   // once, right after consent. Anything else — reading back an appointment,
   // cancelling — proceeds without it.
-  if (!ctx.patient.name && c.intent === "provide_name" && c.name) {
-    await setPatientName(db, { kind: "agent" }, ctx.patient.id, c.name);
+  if (!ctx.patient.name && !isBooking(state) && c.intent === "provide_name" && c.name && nameKey(c.name)) {
+    const member = await resolvePatient(db, { kind: "agent" }, ctx.clinic.id, {
+      phone: msg.phone, name: c.name, consent: { channel: "whatsapp", givenBy: ctx.patient.id },
+    });
     // Same as consent: the name question is a detour, not a reset. Anything
     // already collected — the doctor, the day — has to survive it.
     const { pending: stashed, ...rest } = state;
+    rest.patientId = member.id;
     await setState(db, ctx.conversation.id, rest);
     if (!stashed) {
       return { text: `Thank you, ${c.name}. What day would you like to come in?`,
@@ -384,13 +400,31 @@ async function route(
     return { ...resumed, text: `Thank you, ${c.name}. ${resumed.text}` };
   }
 
-  if (!ctx.patient.name && (c.intent === "book" || c.intent === "reschedule")) {
+  if (!ctx.patient.name && !state.patientId && !isBooking(state) && c.intent === "book") {
     await setState(db, ctx.conversation.id, { ...state, pending: stash(state, c, msg) });
     return { text: "Before I book that — what name should I put on the appointment?",
              escalated: false, intent: "name_requested" };
   }
 
   // 4. Logistics.
+  if (isBooking(state) && state.step === "awaiting_patient" && c.intent !== "cancel") {
+    const question = "Who is this appointment for? Please send the patient's full name with their permission.";
+    let patientId: string;
+    if (state.proposedPatient && isAffirmative(msg.body) && ctx.patient.name === state.proposedPatient) {
+      patientId = ctx.patient.id;
+    } else {
+      if (c.intent !== "provide_name" || !c.name || !nameKey(c.name) ||
+          !nameKey(msg.body).includes(nameKey(c.name))) return reask(question, "missing patient name");
+      const member = await resolvePatient(db, { kind: "agent" }, ctx.clinic.id, {
+        phone: msg.phone, name: c.name, consent: { channel: "whatsapp", givenBy: ctx.patient.id },
+      });
+      patientId = member.id;
+    }
+    const next: BookingState = { ...state, step: "awaiting_slot", patientId };
+    ctx.conversation.state = next;
+    return continueBooking(db, ctx, next, { ...c, slotIndex: state.selectedSlot ?? null },
+      doctors, now, escalate, reask);
+  }
   if (c.intent === "unclear") {
     return reask(outstanding(ctx, state, doctors), "intent unclear");
   }
@@ -404,21 +438,34 @@ async function route(
       return startBooking(db, msg, ctx, c, doctors, now, escalate);
 
     case "check_appointment": {
-      const rows = await tools.get_upcoming_appointments(db, ctx.patient.id);
+      const rows = await familyVisits(db, ctx.clinic.id, msg.phone, now);
+      await clearState(db, ctx.conversation.id);
       if (rows.length === 0) {
         return { text: "You have no upcoming appointments booked.",
                  escalated: false, intent: c.intent };
       }
-      const list = rows.map(r => `• ${r.doctor_name} — ${fmtTime(r.starts_at, ctx.clinic.timezone)}`);
+      const list = rows.map(r => `• ${r.name ?? "You"} — ${r.doctor_name} — ${fmtTime(r.starts_at, ctx.clinic.timezone)}`);
       return { text: `Your upcoming appointments:\n${list.join("\n")}`,
                escalated: false, intent: c.intent };
     }
 
     case "check_prescription_record": {
+      const rows = await familyRecords(db, ctx.clinic.id, msg.phone);
+      const choice = state.choice?.action === c.intent ? state.choice : undefined;
+      const member = choose(rows, choice, msg.body);
+      if (!member && rows.length) {
+        const question = "Whose record? Reply with a number or full name.\n" +
+          rows.map((p, i) => `${i + 1}. ${p.name ?? "You"}`).join("\n");
+        const next = { choice: { action: c.intent, ids: rows.map(p => p.id) } };
+        if (choice) return reask(question, "unclear record selection", "unclear", next);
+        await setState(db, ctx.conversation.id, next);
+        return { text: question, escalated: false, intent: c.intent };
+      }
+      await clearState(db, ctx.conversation.id);
       // Never the record itself in chat — a secure link behind a one-time code.
       let url: string | null;
       try {
-        url = await tools.prescription_link(db, ctx.patient.id);
+        url = member ? await tools.prescription_link(db, member.id) : null;
       } catch (e) {
         // A deployment gap, not this patient's problem: staff send it instead.
         if (!(e instanceof LinksUnavailable)) throw e;
@@ -431,26 +478,42 @@ async function route(
                  escalated: false, intent: c.intent };
       }
       return {
-        text: `You can view your prescriptions securely here: ${url} — the page will send ` +
+        text: `Secure prescription link for ${member?.name ?? "you"}: ${url} — the page will send ` +
               `a code to this number. For any question about them, please speak to the clinic team.`,
         escalated: false, intent: c.intent,
       };
     }
 
+    case "reschedule":
     case "cancel": {
-      const rows = await tools.get_upcoming_appointments(db, ctx.patient.id);
+      const rows = await familyVisits(db, ctx.clinic.id, msg.phone, now);
       if (rows.length === 0) {
         await clearState(db, ctx.conversation.id);
-        return { text: "You have no upcoming appointments to cancel.",
+        return { text: `You have no upcoming appointments to ${c.intent}.`,
                  escalated: false, intent: c.intent };
       }
-      if (rows.length > 1) {
-        return escalate("cancel request with several upcoming appointments", "normal",
-          "You have more than one upcoming appointment, so I have asked the clinic team " +
-          "to help you cancel the right one.", c.intent);
+      const choice = state.choice?.action === c.intent ? state.choice : undefined;
+      const visit = choose(rows, choice, msg.body);
+      if (!visit) {
+        const question = `Which appointment should I ${c.intent}? Reply with a number or full name.\n` +
+          rows.map((row, i) => `${i + 1}. ${row.name ?? "You"} — ${row.doctor_name}, ${fmtTime(row.starts_at, ctx.clinic.timezone)}`).join("\n");
+        const next = { choice: { action: c.intent, ids: rows.map(r => r.id), day: c.day ?? undefined } };
+        if (choice) return reask(question, "unclear appointment selection", "unclear", next);
+        await setState(db, ctx.conversation.id, next);
+        return { text: question, escalated: false, intent: c.intent };
+      }
+      if (c.intent === "reschedule") {
+        const next: BookingState = {
+          flow: "booking", step: "awaiting_day", doctorId: visit.doctor_id,
+          reason: "reschedule", reschedulingId: visit.id, patientId: visit.patient_id,
+        };
+        if (c.day) return offerSlots(db, ctx, next, c.day, now);
+        await setState(db, ctx.conversation.id, next);
+        return { text: `What day would you like to move the visit for ${visit.name ?? "you"} to?`,
+                 escalated: false, intent: c.intent };
       }
       try {
-        await tools.cancel_appointment(db, { appointmentId: rows[0].id, patientId: ctx.patient.id });
+        await tools.cancel_appointment(db, { appointmentId: visit.id, patientId: visit.patient_id });
       } catch (e) {
         // Staff cancelled or moved it between our read and this write.
         if (!(e instanceof BookingError && e.code === "not_active")) throw e;
@@ -460,27 +523,9 @@ async function route(
       }
       await clearState(db, ctx.conversation.id);
       return {
-        text: `Cancelled: ${rows[0].doctor_name} on ${fmtTime(rows[0].starts_at, ctx.clinic.timezone)}.`,
+        text: `Cancelled: ${visit.name ?? "You"} with ${visit.doctor_name} on ${fmtTime(visit.starts_at, ctx.clinic.timezone)}.`,
         escalated: false, intent: c.intent,
       };
-    }
-
-    case "reschedule": {
-      const rows = await tools.get_upcoming_appointments(db, ctx.patient.id);
-      if (rows.length !== 1) {
-        return escalate(`reschedule request with ${rows.length} upcoming appointments`, "normal",
-          "I have asked the clinic team to help you move your appointment.", c.intent);
-      }
-      const [appt] = await db<{ doctor_id: string }[]>`
-        select doctor_id from appointments where id = ${rows[0].id}`;
-      const next: BookingState = {
-        flow: "booking", step: "awaiting_day", doctorId: appt.doctor_id,
-        reason: "reschedule", reschedulingId: rows[0].id,
-      };
-      if (c.day) return offerSlots(db, ctx, next, c.day, now);
-      await setState(db, ctx.conversation.id, next);
-      return { text: "Sure — what day would you like to move it to?",
-               escalated: false, intent: c.intent };
     }
 
     default:
@@ -541,13 +586,14 @@ async function startBooking(
     // two turns later is how the patient ends up repeating themselves.
     await setState(db, ctx.conversation.id, {
       flow: "booking", step: "awaiting_doctor", doctorId: null,
-      reason: msg.body, day: c.day ?? undefined,
+      reason: msg.body, day: c.day ?? undefined, patientId: ctx.conversation.state.patientId,
     });
     return { text: whichDoctor(doctors), escalated: false, intent: "book" };
   }
 
   const state: BookingState = {
     flow: "booking", step: "awaiting_day", doctorId: doctor.id, reason: msg.body,
+    patientId: ctx.conversation.state.patientId,
   };
   if (c.time && outsideHours(c.time) && !c.day) {
     await setState(db, ctx.conversation.id, state);
@@ -597,20 +643,38 @@ async function continueBooking(
       return reask(timesText(state.offered, ctx.clinic.timezone),
         "could not tell which offered slot the patient chose");
     }
+    if (!state.patientId && !state.reschedulingId) {
+      const family = await familyOf(db, ctx.clinic.id, ctx.phone);
+      const proposedPatient = family.length === 1 ? ctx.patient.name ?? undefined : undefined;
+      await setState(db, ctx.conversation.id, {
+        ...state, step: "awaiting_patient", selectedSlot: c.slotIndex, proposedPatient,
+      });
+      return { text: (proposedPatient ? `Is this for ${proposedPatient}? Reply YES, or send another patient's full name`
+        : "Who is this appointment for? Send the patient's full name") + " with their permission.",
+        escalated: false, intent: "name_requested" };
+    }
+    const patientId = state.patientId ?? ctx.patient.id;
+    const [member] = await db<{ name: string | null }[]>`select name from patients
+      where id = ${patientId} and clinic_id = ${ctx.clinic.id} and phone = ${ctx.phone}
+        and consent_status = 'granted' and deleted_at is null`;
+    if (!member) {
+      await clearState(db, ctx.conversation.id);
+      return { text: "The patient record changed. Please start the booking again.", escalated: false };
+    }
     const picked = new Date(state.offered[c.slotIndex]);
     try {
       const appt = state.reschedulingId
         ? await tools.reschedule_appointment(db, {
-            appointmentId: state.reschedulingId, patientId: ctx.patient.id, startsAt: picked,
+            appointmentId: state.reschedulingId, patientId, startsAt: picked,
           }, now)
         : await tools.book_appointment(db, {
-            patientId: ctx.patient.id, doctorId: state.doctorId,
+            patientId, doctorId: state.doctorId,
             startsAt: picked, reasonText: state.reason,
           }, now);
       await clearState(db, ctx.conversation.id);
       const doctorName = doctors.find(d => d.id === state.doctorId)?.name;
       return {
-        text: `You are booked${doctorName ? ` with ${doctorName}` : ""} for ` +
+        text: `${member.name ? member.name + ", you" : "You"} are booked${doctorName ? ` with ${doctorName}` : ""} for ` +
               `${fmtTime(appt.startsAt, ctx.clinic.timezone)}.` +
               (appt.reminderScheduled ? " We will send a reminder the day before." : "") +
               " Reply CANCEL anytime to cancel.",
@@ -728,5 +792,5 @@ async function context(db: Db, msg: InboundMessage): Promise<Ctx> {
     select id, state from conversations
      where patient_id = ${patient.id} and channel = 'whatsapp'`;
 
-  return { clinic, patient, conversation };
+  return { clinic, patient, conversation, phone: msg.phone };
 }
