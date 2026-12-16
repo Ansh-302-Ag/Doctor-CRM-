@@ -51,6 +51,8 @@ export async function assertConsent(db: Db, patientId: string) {
 export async function recordConsent(
   db: Db, actor: Actor, patientId: string,
   action: "granted" | "withdrawn", channel = "whatsapp",
+  /** The account holder, when they consent on a family member's behalf. */
+  givenBy: string | null = null,
 ) {
   // Re-consenting revives a soft-deleted patient. Without clearing deleted_at
   // the patient is walked through the whole consent flow and then permanently
@@ -63,8 +65,8 @@ export async function recordConsent(
      where id = ${patientId}
   `;
   await db`
-    insert into consent_log (patient_id, action, notice_version, channel)
-    values (${patientId}, ${action}, ${NOTICE_VERSION}, ${channel})
+    insert into consent_log (patient_id, action, notice_version, channel, given_by_patient_id)
+    values (${patientId}, ${action}, ${NOTICE_VERSION}, ${channel}, ${givenBy})
   `;
   await audit(db, actor, `consent_${action}`, "patients", patientId);
 }
@@ -85,6 +87,17 @@ export async function withdrawAndDelete(db: Db, actor: Actor, patientId: string)
             where patient_id = ${patientId} and status = 'scheduled'`;
   await db`update patients set deleted_at = now() where id = ${patientId}`;
   await audit(db, actor, "patient_soft_deleted", "patients", patientId);
+}
+
+/**
+ * "DELETE" from a number withdraws everyone on it: the account holder manages
+ * the family's data on that number. Same transaction rule as above.
+ */
+export async function withdrawFamily(db: Db, actor: Actor, clinicId: string, phone: string) {
+  const rows = await db<{ id: string }[]>`
+    select id from patients
+     where clinic_id = ${clinicId} and phone = ${phone} and deleted_at is null`;
+  for (const { id } of rows) await withdrawAndDelete(db, actor, id);
 }
 
 /**

@@ -31,22 +31,25 @@ export const TEMPLATES: Record<TemplateName, TemplateSpec> = {
     language: "en",
     category: "utility",
     bodyText:
-      "Reminder from {{1}}: you have an appointment with {{2}} on {{3}}. " +
-      "Reply CANCEL if you can no longer make it.",
-    params: ["clinic_name", "doctor_name", "appointment_time"],
+      "Reminder from {{1}}: there is an appointment for {{2}} with {{3}} on {{4}}. " +
+      "Reply CANCEL if it can no longer go ahead.",
+    params: ["clinic_name", "patient_name", "doctor_name", "appointment_time"],
   },
   /** A prescription was saved (src/lib/doctor.ts). No health content ever goes
    *  over WhatsApp (Meta's Business Messaging Policy): this says only that
    *  something is ready and where to view it, behind a one-time code. Inside
-   *  the 24-hour window the same words go out as free-form text. */
+   *  the 24-hour window the same words go out as free-form text.
+   *
+   *  One phone can be a whole family's, so both this and the reminder name
+   *  the patient; a nameless one is "you" (patientName below). */
   prescription_ready: {
     name: "prescription_ready",
     language: "en",
     category: "utility",
     bodyText:
-      "Hello from {{1}}. {{2}} has added a prescription to your record. " +
-      "View it securely here: {{3}} — the page will send a code to this number.",
-    params: ["clinic_name", "doctor_name", "link"],
+      "Hello from {{1}}. {{2}} has added a prescription for {{3}}. " +
+      "View it securely here: {{4}} — the page will send a code to this number.",
+    params: ["clinic_name", "doctor_name", "patient_name", "link"],
   },
   /** The one-time code for a record link. Meta fixes authentication-template
    *  wording ("{{1}} is your verification code.") and adds the copy-code
@@ -82,6 +85,10 @@ export const TEMPLATES: Record<TemplateName, TemplateSpec> = {
     params: ["clinic_name", "doctor_name"],
   },
 };
+
+/** The `patient_name` parameter: the patient's name, or "you" for a nameless
+ *  one — never an empty parameter. */
+export const patientName = (name: string | null) => name?.trim() || "you";
 
 export class MissingTemplateParameter extends Error {
   constructor(public param: string, templateName: string) {

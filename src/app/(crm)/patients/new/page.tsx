@@ -8,8 +8,9 @@ import { registerPatient, refusal } from "@/lib/desk";
 import { patientScope } from "@/lib/patients";
 import { Alert, Card, PageHeader, btnPrimary, field, fieldLabel } from "../../_ui";
 
-/** Register a walk-in, then go straight to booking them. A number the clinic
- *  already knows opens that patient instead of making a second record. */
+/** Register a walk-in, then go straight to booking them. A name the clinic
+ *  already has on that number opens that patient; a new name on a known number
+ *  is a family member sharing it. */
 export default async function NewPatientPage({
   searchParams,
 }: { searchParams: Promise<{ error?: string }> }) {
@@ -26,20 +27,16 @@ export default async function NewPatientPage({
       consent: form.get("consent") === "yes",
     };
     const run = (db: Db) =>
-      // A doctor's known-number lookup stays inside his own patients (desk.ts).
+      // A doctor's known-patient lookup stays inside his own patients (desk.ts).
       registerPatient(db, { kind: "staff", id: me.id }, me.role, me.clinicId, input, patientScope(me));
 
     let result: { id: string; existing: boolean } | null = null;
     let error: string | null = null;
     try {
-      try {
-        result = await sql.begin(tx => run(tx)) as { id: string; existing: boolean };
-      } catch (e) {
-        // 23505: another desk registered the same number a moment ago. Running
-        // again finds their record and opens it.
-        if ((e as { code?: string }).code !== "23505") throw e;
-        result = await run(sql);
-      }
+      // No 23505 retry: concurrent desks on one number meet in resolvePatient,
+      // whose insert does nothing and whose rename rolls back to a savepoint
+      // on a name clash; either way it looks again and opens the other record.
+      result = await sql.begin(tx => run(tx)) as { id: string; existing: boolean };
     } catch (e) {
       error = refusal(e);
       if (error === null) throw e;
@@ -54,7 +51,7 @@ export default async function NewPatientPage({
         icon={UserPlus}
         back={{ href: "/", label: "Calendar" }}
         title="Register walk-in"
-        subtitle="New patients get a record, then go straight to booking. A number the clinic already knows opens that patient instead."
+        subtitle="New patients get a record, then go straight to booking. A name the clinic already has on that number opens that patient instead."
       />
 
       {error && <Alert className="mb-4">{error}</Alert>}

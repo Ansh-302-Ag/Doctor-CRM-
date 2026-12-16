@@ -12,7 +12,7 @@
 import type { Db } from "./db";
 import { audit } from "./audit";
 import { sendTemplate, notifyStaff, mask, type StaffAlert } from "./channel";
-import { renderTemplate } from "./templates";
+import { renderTemplate, patientName } from "./templates";
 import { requireTimezone } from "./booking";
 
 export const MAX_ATTEMPTS = 3;
@@ -23,7 +23,7 @@ const RUN_LOCK_KEY = 4_726_301;
 
 export type DueReminder = {
   id: string; patient_id: string; type: "appointment" | "refill_followup";
-  related_id: string; attempts: number; phone: string;
+  related_id: string; attempts: number; phone: string; patient_name: string | null;
   clinic_name: string; doctor_name: string | null;
   starts_at: Date | null; timezone: string;
 };
@@ -61,7 +61,7 @@ export async function cancelReminders(db: Db, relatedId: string): Promise<void> 
 export async function claimDue(db: Db, now = new Date(), limit = 50): Promise<DueReminder[]> {
   const rows = await db<DueReminder[]>`
     select r.id, r.patient_id, r.type, r.related_id, r.attempts,
-           p.phone, c.name as clinic_name, c.timezone,
+           p.phone, p.name as patient_name, c.name as clinic_name, c.timezone,
            d.name as doctor_name, a.starts_at
       from reminders r
       join patients p on p.id = r.patient_id
@@ -104,6 +104,7 @@ function parametersFor(r: DueReminder) {
   if (r.type === "appointment") {
     return renderTemplate("appointment_reminder", {
       clinic_name: r.clinic_name,
+      patient_name: patientName(r.patient_name),
       doctor_name: r.doctor_name ?? "the clinic",
       appointment_time: new Intl.DateTimeFormat("en-GB", {
         timeZone: requireTimezone(r.timezone), weekday: "short", day: "numeric", month: "short",

@@ -27,6 +27,7 @@ import {
 import { BookingError, OPEN_HOUR, CLOSE_HOUR, OPEN_DAYS, requireTimezone } from "../booking";
 import { setPatientName } from "../patients";
 import { LinksUnavailable } from "../record-links";
+import { ensureHolder } from "../family";
 
 /** `urgent` is set when the escalation was an emergency, so the page that
  *  follows can say so; the patient-facing text is the same either way. */
@@ -714,14 +715,9 @@ async function context(db: Db, msg: InboundMessage): Promise<Ctx> {
       from clinics where id = ${msg.clinicId}`;
   if (!clinic) throw new Error(`unknown clinic ${msg.clinicId}`);
 
-  // First contact creates the patient row; a returning patient just reads back.
-  // `do nothing` rather than `do update` so the agent needs no UPDATE grant on
-  // the identity columns (docs/08).
-  await db`insert into patients (clinic_id, phone) values (${msg.clinicId}, ${msg.phone})
-           on conflict (clinic_id, phone) do nothing`;
-  const [patient] = await db<{ id: string; consent_status: string; name: string | null }[]>`
-    select id, consent_status, name from patients
-     where clinic_id = ${msg.clinicId} and phone = ${msg.phone}`;
+  // First contact creates the number's account holder; a returning one just
+  // reads back. The conversation belongs to the holder (src/lib/family.ts).
+  const patient = await ensureHolder(db, msg.clinicId, msg.phone);
 
   // One conversation per patient per channel, enforced by a unique index — two
   // webhook deliveries racing on a first message used to create two, after which

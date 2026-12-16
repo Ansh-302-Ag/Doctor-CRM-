@@ -28,16 +28,21 @@ other way around.
 Body text:
 
 ```
-Reminder from {{1}}: you have an appointment with {{2}} on {{3}}. Reply CANCEL if you can no longer make it.
+Reminder from {{1}}: there is an appointment for {{2}} with {{3}} on {{4}}. Reply CANCEL if it can no longer go ahead.
 ```
+
+One phone can be a whole family's, so the reminder goes to the shared number
+and names the patient it is about; a patient with no name on record is "you"
+(never an empty parameter).
 
 Sample values for submission:
 
 | Placeholder | Param name | Sample |
 |---|---|---|
 | `{{1}}` | `clinic_name` | Sunrise Clinic |
-| `{{2}}` | `doctor_name` | Dr. Rao |
-| `{{3}}` | `appointment_time` | Fri 4 Sept, 10:00 am |
+| `{{2}}` | `patient_name` | Deepak Das (or "you") |
+| `{{3}}` | `doctor_name` | Dr. Rao |
+| `{{4}}` | `appointment_time` | Fri 4 Sept, 10:00 am |
 
 ## `prescription_ready`
 
@@ -51,14 +56,19 @@ button rather than in the body.
 Category **Utility**, language `en`. Body text:
 
 ```
-Hello from {{1}}. {{2}} has added a prescription to your record. View it securely here: {{3}} — the page will send a code to this number.
+Hello from {{1}}. {{2}} has added a prescription for {{3}}. View it securely here: {{4}} — the page will send a code to this number.
 ```
+
+Names the patient, as the reminder does ("you" when there is no name). The
+free-form code message inside the window names whose record it opens too; the
+`record_code` template does not (Meta fixes its wording).
 
 | Placeholder | Param name | Sample |
 |---|---|---|
 | `{{1}}` | `clinic_name` | Sunrise Clinic |
 | `{{2}}` | `doctor_name` | Dr. Rao |
-| `{{3}}` | `link` | https://clinic.example.com/r/abc123 |
+| `{{3}}` | `patient_name` | Deepak Das (or "you") |
+| `{{4}}` | `link` | https://clinic.example.com/r/abc123 |
 
 ## `record_code`
 

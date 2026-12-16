@@ -267,3 +267,30 @@ test("rescheduling moves the reminder to the new appointment", async () => {
   assert.ok([...rows].some(r => r.related_id === a.id && r.status === "cancelled"),
     "the original appointment's reminder is cancelled, not left to fire");
 });
+
+test("a family member's reminder goes to the shared number and names them", async () => {
+  const [deepak] = await db<{ id: string }[]>`
+    insert into patients (clinic_id, name, phone, consent_status, consent_recorded_at)
+    values (${f.clinicId}, 'Deepak', '+919000000001', 'granted', now()) returning id`;
+  await bookAppointment(db, STAFF(), "receptionist",
+    { patientId: deepak.id, doctorId: f.doctorId, startsAt: futureSlot(10, 5) });
+  await due();
+
+  const rec = recorder();
+  await runDueReminders(db, { send: rec.send as never, notify: rec.notify });
+  assert.equal(rec.sent[0].to, "+919000000001");
+  assert.equal(rec.sent[0].parameters[1], "Deepak");
+});
+
+test("a nameless holder's reminder says \"you\" — never an empty parameter", async () => {
+  await db`update patients set name = null where id = ${f.patientId}`;
+  await bookAppointment(db, STAFF(), "receptionist",
+    { patientId: f.patientId, doctorId: f.doctorId, startsAt: futureSlot(10, 5) });
+  await due();
+
+  const rec = recorder();
+  assert.deepEqual(await runDueReminders(db, { send: rec.send as never, notify: rec.notify }),
+    { sent: 1, skipped: 0, failed: 0 });
+  assert.equal(rec.sent[0].parameters[1], "you");
+  assert.ok(rec.sent[0].parameters.every(p => p.trim() !== ""));
+});

@@ -51,7 +51,7 @@ export async function createRecordLink(db: Db, patientId: string, now = new Date
 type LinkRow = {
   id: string; patient_id: string; expires_at: Date; locked_at: Date | null;
   code_hash: string | null; code_expires_at: Date | null; wrong_codes: number;
-  phone: string; clinic_name: string; alive: boolean;
+  phone: string; patient_name: string | null; clinic_name: string; alive: boolean;
 };
 
 /** The link behind a token, with whether the patient side still allows it. */
@@ -59,7 +59,7 @@ async function findLink(db: Db, token: string, now: Date): Promise<LinkRow | nul
   if (typeof token !== "string" || token.length > 100) return null;
   const [row] = await db<LinkRow[]>`
     select l.id, l.patient_id, l.expires_at, l.locked_at, l.code_hash, l.code_expires_at,
-           l.wrong_codes, p.phone, c.name as clinic_name,
+           l.wrong_codes, p.phone, p.name as patient_name, c.name as clinic_name,
            (l.expires_at > ${now} and p.deleted_at is null
             and p.consent_status <> 'withdrawn') as alive
       from record_links l
@@ -81,7 +81,8 @@ export async function linkPreview(db: Db, token: string, now = new Date()) {
 /** Issue a fresh code for a live link; the caller sends it. A new code
  *  replaces any earlier one. At most MAX_CODES_PER_HOUR per link. */
 export async function issueCode(db: Db, token: string, now = new Date()): Promise<
-  | { ok: true; code: string; phone: string; clinicName: string; patientId: string }
+  | { ok: true; code: string; phone: string; clinicName: string; patientId: string;
+      patientName: string | null }
   | { ok: false; reason: "invalid" | "rate_limited" }
 > {
   const l = await findLink(db, token, now);
@@ -100,7 +101,8 @@ export async function issueCode(db: Db, token: string, now = new Date()): Promis
            < ${MAX_CODES_PER_HOUR}
      returning id`;
   if (updated.length === 0) return { ok: false, reason: "rate_limited" };
-  return { ok: true, code, phone: l.phone, clinicName: l.clinic_name, patientId: l.patient_id };
+  return { ok: true, code, phone: l.phone, clinicName: l.clinic_name, patientId: l.patient_id,
+           patientName: l.patient_name };
 }
 
 /** Check a code. Single use; MAX_WRONG_CODES wrong codes (over the link's
@@ -196,9 +198,11 @@ export async function readRecord(
   };
 }
 
-/** The free-form code message, inside the 24-hour window. No health content. */
-export const codeMessage = (clinicName: string, code: string) =>
-  `Your code for ${clinicName} is ${code}. It expires in ${CODE_TTL_MINUTES} minutes.`;
+/** The free-form code message, inside the 24-hour window. No health content.
+ *  Names whose record it opens, since one phone can be a whole family's. */
+export const codeMessage = (clinicName: string, code: string, patientName: string | null) =>
+  `Your code for ${patientName ? `${patientName}'s record at ` : ""}${clinicName} is ${code}. ` +
+  `It expires in ${CODE_TTL_MINUTES} minutes.`;
 
 type SendDeps = { send?: typeof sendMessage; sendT?: typeof sendTemplate };
 
@@ -214,7 +218,8 @@ export async function sendRecordCode(
   const sendT = deps.sendT ?? sendTemplate;
   try {
     const { delivered } = await inWindow(db, issued.patientId, now)
-      ? await send({ to: issued.phone, text: codeMessage(issued.clinicName, issued.code) })
+      ? await send({ to: issued.phone,
+                     text: codeMessage(issued.clinicName, issued.code, issued.patientName) })
       : await sendT({ to: issued.phone, name: "record_code", parameters: [issued.code] });
     return { ok: true, sent: delivered };
   } catch (e) {

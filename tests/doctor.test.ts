@@ -244,8 +244,9 @@ test("outside the window the record is still saved, and the prescription_ready t
   assert.equal(io.free.length, 0, "free-form text outside the window would be refused by Meta");
   assert.equal(io.templates.length, 1);
   assert.equal(io.templates[0].name, "prescription_ready");
-  assert.equal(io.templates[0].parameters.length, 3);
-  assert.match(io.templates[0].parameters[2], /\/r\//, "the link is the third parameter");
+  assert.equal(io.templates[0].parameters.length, 4);
+  assert.equal(io.templates[0].parameters[2], "Asha", "the patient it is about");
+  assert.match(io.templates[0].parameters[3], /\/r\//, "the link is the fourth parameter");
   assertContentFree(io.templates[0].parameters.join("\n"));
   assert.equal((await db`select 1 from record_links where patient_id = ${f.patientId}`).length, 1);
 });
@@ -368,7 +369,7 @@ test("the free-form message is word for word the prescription_ready template", a
 
   const link = io.free[0].text.match(/https?:\/\/\S+\/r\/[A-Za-z0-9_-]+/)![0];
   assert.equal(io.free[0].text, renderTemplate("prescription_ready", {
-    clinic_name: "Test Clinic", doctor_name: "Dr. Rao", link,
+    clinic_name: "Test Clinic", doctor_name: "Dr. Rao", patient_name: "Asha", link,
   }).preview);
 });
 test("a doctor cannot prescribe several medicines for someone who is not his patient", async () => {
@@ -410,4 +411,29 @@ test("a receptionist cannot prescribe: Forbidden before any patient read is audi
   await assert.rejects(prescribeManyAndNotify(db,
     rec, { patientId: f.patientId, items: [{ drugName: "X", dosage: "1" }] }, io), Forbidden);
   assert.equal((await db`select 1 from audit_log`).length, 0);
+});
+
+test("a family member's prescription note goes to the shared number, names them, and uses the holder's window", async () => {
+  const [deepak] = await db<{ id: string }[]>`
+    insert into patients (clinic_id, name, phone, consent_status, consent_recorded_at)
+    values (${f.clinicId}, 'Deepak', '+919000000001', 'granted', now()) returning id`;
+  await book(f.doctorId, deepak.id, 9);
+  const now = new Date();
+  await patientMessagedAgo(2, now);  // Asha, the holder, wrote two hours ago
+
+  const io = spy();
+  const { delivery } = await prescribeAndNotify(
+    db, doctorStaff(), { ...input(), patientId: deepak.id }, { ...io, now });
+  assert.deepEqual(delivery, { delivered: true });
+  assert.equal(io.free[0].to, "+919000000001");
+  assert.match(io.free[0].text, /a prescription for Deepak\./);
+  assertContentFree(io.free[0].text);
+});
+
+test("a nameless patient's prescription note says \"you\"", async () => {
+  await db`update patients set name = null where id = ${f.patientId}`;
+  await book(f.doctorId, f.patientId, 9);
+  const io = spy();
+  await prescribeAndNotify(db, doctorStaff(), input(), io);
+  assert.equal(io.templates[0].parameters[2], "you");
 });
