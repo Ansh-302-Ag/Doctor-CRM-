@@ -49,7 +49,7 @@ npm run seed     # prints a CLINIC_ID — paste it into .env.local
 npm run dev      # http://localhost:3000
 ```
 
-Sign in with `desk@sunrise.clinic` / `password123` (development seed only).
+For local development only, sign in with `desk@sunrise.clinic` / `password123` (development seed only). The public seed password is disabled in production.
 
 If `npm run migrate` fails on `db/002_agent_role.sql` with a permission error,
 your database user cannot create roles. Create `clinic_agent` from the provider
@@ -108,7 +108,9 @@ rules the bots use (clinic hours, consent, no double-booking):
 - **Calendar** (`/`): day view, filter by doctor, book / reschedule / cancel,
   mark arrived / completed / no-show, download a date range as CSV.
 - **Walk-ins** (`/patients/new`): register with consent taken at the desk
-  (recorded with channel `desk`); a number already on file opens that patient.
+  (recorded with channel `desk`); a shared phone can have several named patients.
+  The desk and voice agent match by phone and name. WhatsApp asks who the visit
+  is for and lets the sender choose among upcoming family appointments.
 - **Patient record** (`/patients/<id>`): one timeline — appointments, WhatsApp
   messages, escalations, prescriptions, consent, notes, tasks — read from the
   existing tables (`src/lib/timeline.ts`), plus notes and follow-up tasks.
@@ -231,26 +233,11 @@ delivery, a clinical question mid-booking, consent not yet granted.
 
 ## CI/CD
 
-The dev deployment lives at https://clinic.concilio.solutions — layout, service names,
-everyday commands and known quirks are in `docs/runbooks/dev-server.md`.
-
-`.github/workflows/ci.yml` runs `npx tsc --noEmit` and `npm test` on every push
-and pull request (GitHub's Ubuntu runners, where the throwaway Postgres starts
-fine). A green push to `main` then deploys to the always-on dev server:
-
-- the `deploy-dev` job runs on a **self-hosted runner on that server**, labelled
-  `doctor-crm-dev`, so the server needs no inbound SSH;
-- it calls `scripts/deploy.sh <sha>`, which checks out the commit in the app's own
-  clone (`APP_DIR`, which holds `.env.local`), runs `npm ci`, migrations and
-  `npm run build`, restarts the app (`RESTART_CMD`) and waits for `/login` to
-  answer 200 — and if it doesn't, rebuilds and restarts the previous commit.
-  Migrations are forward-only and are not undone.
-
-One-time setup on the server: install the runner with the `doctor-crm-dev`
-label, and set the repository variables `APP_DIR`, `RESTART_CMD` and optionally
-`APP_PORT` (Settings → Secrets and variables → Actions → Variables). Create the
-`dev` environment in Settings → Environments if you want deploys to need an
-approval.
+[Railway and Neon runbook](docs/runbooks/railway.md) covers hosting, staff passwords,
+WhatsApp diagnostics, timers and recovery. GitHub-hosted runners check types,
+test against disposable Postgres and build on pushes and pull requests.
+Only passing pushes to main deploy the tested commit to Railway. Neon remains
+the persistent database. Never run the test suite or demo seed against it.
 
 ## Where things are
 
@@ -274,8 +261,7 @@ approval.
 - `AGENT_DATABASE_URL` — the agent connects as the restricted `clinic_agent`
   role so its grants bind at runtime. Set it; without it the agent falls back
   to the application role and only the app-layer checks apply.
-- `APP_URL` — the public base URL (https://clinic.concilio.solutions on the dev
-  server). Prescription links are built from it; required in production.
+- `APP_URL` — the public base URL (the HTTPS origin assigned to the Railway service). Prescription links are built from it; required in production.
 - `WHATSAPP_*` — unset means outbound messages are logged instead of sent,
   which is what makes the simulator work. Setting them switches to the real
   Cloud API with no code change.

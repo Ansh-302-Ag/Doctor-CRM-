@@ -193,3 +193,7 @@ is authoritative.
 - Lab report storage — out of scope for v1
 - Multi-location clinics — single location per clinic row is enough
   for the pilot; don't build the join table until a real clinic needs it
+
+## Shared phones (013 and 014)
+
+Each existing patient becomes the holder of their number. A partial unique index limits each clinic and phone to one holder. A second index enforces unique nonempty normalized names per number, including withdrawn records. The generated name_key uses the SQL function of the same name. consent_log.given_by_patient_id records the holder when acting for a family member.
