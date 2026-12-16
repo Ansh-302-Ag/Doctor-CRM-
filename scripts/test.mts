@@ -75,6 +75,8 @@ async function main(): Promise<number> {
   const pg = new EmbeddedPostgres({
     databaseDir: DATA_DIR, user: "postgres", password: "devpass",
     port: PORT, persistent: true,
+    // Windows can default to WIN1252, which cannot store WhatsApp emoji.
+    initdbFlags: ["--encoding=UTF8"],
     // Without this Postgres listens on a unix socket only, and every test
     // fails with ECONNREFUSED against 127.0.0.1 — the tests connect over TCP.
     postgresFlags: ["-c", "listen_addresses=127.0.0.1"],

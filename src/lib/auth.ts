@@ -29,7 +29,9 @@ export async function authenticate(c: Credentials, db: Db = sql) {
   const hash = row?.password_hash ?? (await getDummyHash());
   const ok = await verifyPassword(c.password, hash);
 
-  if (!ok || !row) {
+  // The development seed password is published in README. A public deployment
+  // must remain safe even when reusing the old demo database without its proxy.
+  if (!ok || !row || (process.env.NODE_ENV === "production" && c.password === "password123")) {
     await recordFailure(db, c.email);
     return null;
   }

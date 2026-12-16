@@ -18,6 +18,14 @@ test("a correctly signed body is accepted and a tampered one is not", () => {
   } finally { delete process.env.WHATSAPP_APP_SECRET; }
 });
 
+test("production refuses unsigned callbacks even with a developer override", () => {
+  const saved = process.env;
+  try {
+    process.env = { ...saved, NODE_ENV: "production", WHATSAPP_APP_SECRET: "", ALLOW_UNSIGNED_WEBHOOKS: "1" };
+    assert.equal(verifySignature(body, null), false);
+  } finally { process.env = saved; }
+});
+
 const envelope = (messages: unknown[]) =>
   ({ entry: [{ changes: [{ value: { messages } }] }] });
 

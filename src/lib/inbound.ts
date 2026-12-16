@@ -74,7 +74,8 @@ export async function processWebhook(
         `${reply.urgent ? "URGENT: " : ""}Escalation from ${mask(m.phone)}. Open the escalation inbox.`);
     }
     try {
-      await senders.sendMessage({ to: m.phone, text: reply.text });
+      const sent = await senders.sendMessage({ to: m.phone, text: reply.text });
+      if (!sent.delivered) throw new Error("WhatsApp sending is not configured");
     } catch (e) {
       // The work is done (a booking may exist), so a "technical issue" message
       // would be a lie. Staff tell the patient instead.

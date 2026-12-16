@@ -57,6 +57,19 @@ test("authenticate accepts the right password and rejects everything else", asyn
   assert.equal(await authenticate({ email: "", password: "" }, db), null);
 });
 
+test("the published seed password cannot open a production session", async () => {
+  const credentials = { email: "desk@test.clinic", password: "password123" };
+  await db`update staff_users set password_hash = ${await hashPassword(credentials.password)}
+           where email = ${credentials.email}`;
+  assert.ok(await authenticate(credentials, db));
+  const saved = process.env;
+  try {
+    process.env = { ...saved, NODE_ENV: "production" };
+    assert.equal(await authenticate(credentials, db), null);
+    assert.ok(await authenticate({ email: "rao@test.clinic", password: "correct horse" }, db));
+  } finally { process.env = saved; }
+});
+
 test("email matching is case-insensitive, as the login form implies", async () => {
   const ok = await authenticate({ email: "DESK@Test.Clinic", password: "correct horse" }, db);
   assert.ok(ok, "a capitalised email must reach the same account");

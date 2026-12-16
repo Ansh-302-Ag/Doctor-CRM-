@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 /** Meta's subscription handshake. */
 export function GET(req: Request) {
   const q = new URL(req.url).searchParams;
-  if (q.get("hub.mode") === "subscribe" &&
+  if (process.env.WHATSAPP_VERIFY_TOKEN && q.get("hub.mode") === "subscribe" &&
       q.get("hub.verify_token") === process.env.WHATSAPP_VERIFY_TOKEN) {
     return new Response(q.get("hub.challenge") ?? "", { status: 200 });
   }

@@ -8,6 +8,9 @@
     "start": "next start",
     "lint": "eslint",
     "migrate": "tsx --env-file=.env.local scripts/migrate.ts",
+    "migrate:deploy": "node --experimental-strip-types scripts/migrate.ts",
+    "whatsapp:check": "node --env-file-if-exists=.env.local scripts/check-whatsapp.mjs",
+    "staff:password": "tsx --env-file=.env.local scripts/staff-password.ts",
     "db": "tsx scripts/local-db.mts",
     "test": "tsx scripts/test.mts",
     "test:neon": "tsx --test --test-concurrency=1 --env-file=.env.local tests/*.test.ts",
@@ -38,6 +41,7 @@
     "embedded-postgres": "^18.4.0-beta.17",
     "eslint": "^9",
     "eslint-config-next": "16.3.4",
+    "railway": "^3.23.1",
     "tailwindcss": "^4",
     "tsx": "^4.20.0",
     "typescript": "^5"
