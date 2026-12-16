@@ -17,8 +17,12 @@ Postgres on Railway is required.
    Actions uploads builds, to avoid an ungated second deployment.
 3. In GitHub Settings → Environments, restrict `railway-production` to
    the branch `main`. Set its variable `CRM_URL` to the HTTPS origin.
-   Create a **production project token** in Railway project settings and
-   store it as the GitHub environment secret `RAILWAY_TOKEN`.
+   Set `RAILWAY_PROJECT_ID` and `RAILWAY_SERVICE_ID` to the IDs shown by
+   `railway status`. The GitHub environment secret named `RAILWAY_TOKEN`
+   contains a **workspace token**. Only the upload step maps it to the
+   Railway CLI's `RAILWAY_API_TOKEN`. Keep the environment restricted to
+   main and review workflow edits carefully. The credential covers the
+   whole workspace even though the command targets one service.
 4. GitHub Actions checks types, runs tests, then builds on pushes and PRs.
    Only a passing push to main uploads the clean checkout to Railway.
    Railway builds, runs `npm run migrate:deploy` once and starts Next on
